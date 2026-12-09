@@ -3200,31 +3200,54 @@ it.layer(
       {
         tier: "default_claude_max_20x",
         credentialTier: "default_claude_max_5x",
-        email: "user@example.com",
         plan: "Ultra",
       },
-      { tier: "default_claude_max_5x", email: "user@example.com", plan: "Max" },
+      { tier: "default_claude_max_5x", plan: "Max" },
+      { tier: "default_claude_max_5x", subscriptionType: "Claude Ultra", plan: "Ultra" },
+      { tier: "default_claude_free", subscriptionType: "Claude Free", plan: "Free" },
+      { tier: "default_claude_pro", subscriptionType: "Claude Pro", plan: "Pro" },
+      { tier: "default_claude_team", subscriptionType: "Claude Team", plan: "Team" },
+      {
+        tier: "default_claude_enterprise",
+        subscriptionType: "Claude Enterprise",
+        plan: "Enterprise",
+      },
+      {
+        tier: "future_claude_tier",
+        credentialTier: "default_claude_max_20x",
+        plan: "Max",
+      },
+      {
+        tier: 20,
+        credentialTier: "default_claude_max_20x",
+        plan: "Max",
+      },
       { tier: "default_claude_max_20x", email: "other@example.com", plan: "Max" },
       {
         tier: "default_claude_max_20x",
-        email: "user@example.com",
         plan: "Max",
         oauthToken: "fixture-only",
       },
       {
         credentialTier: "default_claude_max_20x",
-        email: "user@example.com",
         plan: "Ultra",
       },
       {
         tier: "default_claude_max_20x",
-        email: "user@example.com",
         plan: "Max",
         usageAccess: false,
       },
     ])(
-      "uses the matching local Claude Max account tier: $tier / $plan",
-      ({ tier, credentialTier, email, plan, oauthToken, usageAccess = true }) =>
+      "reports the Claude subscription label for account tier $tier / $plan",
+      ({
+        tier,
+        credentialTier,
+        email = "user@example.com",
+        oauthToken,
+        plan,
+        subscriptionType = "Claude Max",
+        usageAccess = true,
+      }) =>
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
@@ -3243,7 +3266,7 @@ it.layer(
             { ...defaultClaudeSettings, homePath },
             claudeCapabilities({
               email: "user@example.com",
-              subscriptionType: "Claude Max",
+              subscriptionType,
               tokenSource: "claude.ai",
               apiProvider: "firstParty",
             }),
@@ -3254,7 +3277,7 @@ it.layer(
             undefined,
             Effect.succeed(usageAccess),
           );
-          assert.strictEqual(status.auth.type, "Claude Max");
+          assert.strictEqual(status.auth.type, subscriptionType);
           assert.strictEqual(status.auth.label, `Claude ${plan} Subscription`);
         }).pipe(
           Effect.provide(layerMockSpawner(() => ({ stdout: "1.0.0\n", stderr: "", code: 0 }))),

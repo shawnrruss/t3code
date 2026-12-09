@@ -119,6 +119,7 @@ function claudeSubscriptionLabel(subscriptionType: string | undefined): string |
   if (!normalized) return undefined;
 
   switch (normalized) {
+    case "claudemax":
     case "claudemaxsubscription":
     case "claudemax5xsubscription":
       return "Max";
@@ -185,27 +186,70 @@ function hasApiKey(apiKeySource: string | undefined): boolean {
   return Boolean(apiKeySource) && apiKeySource !== "none";
 }
 
-function claudeAuthMetadata(input: {
-  readonly subscriptionType: string | undefined;
-  readonly authMethod: string | undefined;
-  readonly apiKeySource: string | undefined;
-}): { readonly type: string; readonly label: string } | undefined {
-  if (normalizeClaudeAuthMethod(input.authMethod) === "apiKey" || hasApiKey(input.apiKeySource)) {
+const claudeAuthMetadata = Effect.fn("ClaudeProvider.claudeAuthMetadata")(function* (
+  account: Pick<ClaudeCapabilitiesProbe, "subscriptionType" | "tokenSource" | "apiKeySource">,
+  savedRateLimitTier: Effect.Effect<unknown, never, FileSystem.FileSystem | Path.Path>,
+) {
+  if (
+    normalizeClaudeAuthMethod(account.tokenSource) === "apiKey" ||
+    hasApiKey(account.apiKeySource)
+  ) {
     return {
       type: "apiKey",
       label: "Claude API Key",
     };
   }
 
-  if (input.subscriptionType) {
+  const { subscriptionType } = account;
+  if (subscriptionType) {
+    const displayType =
+      claudeSubscriptionLabel(subscriptionType) === "Max" &&
+      (yield* savedRateLimitTier) === "default_claude_max_20x"
+        ? "max20"
+        : subscriptionType;
     return {
-      type: input.subscriptionType,
-      label: formatClaudeSubscriptionAuthLabel(input.subscriptionType),
+      type: subscriptionType,
+      label: formatClaudeSubscriptionAuthLabel(displayType),
     };
   }
 
   return undefined;
-}
+});
+
+const readSavedClaudeRateLimitTier = Effect.fn("ClaudeProvider.readSavedClaudeRateLimitTier")(
+  function* (
+    settings: ClaudeSettings,
+    environment: NodeJS.ProcessEnv,
+    capabilities: ClaudeCapabilitiesProbe,
+    usageAccess: Effect.Effect<boolean>,
+  ) {
+    const email = capabilities.email?.trim().toLowerCase();
+    if (
+      (capabilities.apiProvider !== undefined && capabilities.apiProvider !== "firstParty") ||
+      !email ||
+      environment.CLAUDE_CODE_OAUTH_TOKEN ||
+      environment.CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR ||
+      !(yield* usageAccess)
+    )
+      return undefined;
+
+    const configDir = yield* resolveClaudeHomePath(settings, environment);
+    const accountPath = yield* claudeAccountConfigPath(
+      settings.homePath.trim() || environment.CLAUDE_CONFIG_DIR?.trim() ? configDir : undefined,
+    );
+    const account = yield* readClaudeOauthAccount(accountPath);
+    if (
+      typeof account?.emailAddress !== "string" ||
+      account.emailAddress.trim().toLowerCase() !== email
+    )
+      return undefined;
+
+    // Credentials can retain the old tier after an upgrade.
+    const savedTier = account.organizationRateLimitTier;
+    const tier = typeof savedTier === "string" ? savedTier.trim() || undefined : savedTier;
+    return tier === undefined ? yield* readClaudeCredentialTier(configDir) : tier;
+  },
+);
 
 function apiProviderAuthMetadata(
   apiProvider: string | undefined,
@@ -868,45 +912,15 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   }
 
   // A proxy's ANTHROPIC_AUTH_TOKEN reads as an API key; the endpoint is what the token is for.
-  let authMetadata =
+  const authMetadata =
     apiProviderAuthMetadata(capabilities.apiProvider) ??
     (customApiEndpoint
       ? { type: "customEndpoint", label: "Custom API endpoint", ...(endpoint ? { endpoint } : {}) }
       : undefined) ??
-    claudeAuthMetadata({
-      subscriptionType: capabilities.subscriptionType,
-      authMethod: capabilities.tokenSource,
-      apiKeySource: capabilities.apiKeySource,
-    });
-  const email = capabilities.email?.trim().toLowerCase();
-  if (
-    authMetadata?.label === "Claude Max Subscription" &&
-    (capabilities.apiProvider === undefined || capabilities.apiProvider === "firstParty") &&
-    email &&
-    !resolvedEnvironment.CLAUDE_CODE_OAUTH_TOKEN &&
-    !resolvedEnvironment.CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR &&
-    (yield* usageAccess)
-  ) {
-    const configDir = yield* resolveClaudeHomePath(claudeSettings, resolvedEnvironment);
-    const accountPath = yield* claudeAccountConfigPath(
-      claudeSettings.homePath.trim() || resolvedEnvironment.CLAUDE_CONFIG_DIR?.trim()
-        ? configDir
-        : undefined,
-    );
-    const account = yield* readClaudeOauthAccount(accountPath);
-    if (
-      typeof account?.emailAddress === "string" &&
-      account.emailAddress.trim().toLowerCase() === email
-    ) {
-      const tier =
-        typeof account.organizationRateLimitTier === "string"
-          ? account.organizationRateLimitTier.trim() || undefined
-          : undefined;
-      if ((tier ?? (yield* readClaudeCredentialTier(configDir))) === "default_claude_max_20x") {
-        authMetadata = { ...authMetadata, label: "Claude Ultra Subscription" };
-      }
-    }
-  }
+    (yield* claudeAuthMetadata(
+      capabilities,
+      readSavedClaudeRateLimitTier(claudeSettings, resolvedEnvironment, capabilities, usageAccess),
+    ));
   const usageCheckedAt = capabilities.usageCheckedAt ?? checkedAt;
   const usageLimits = !capabilities.usage
     ? makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" })
