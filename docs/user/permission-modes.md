@@ -36,3 +36,18 @@ Providers enforce permissions differently, and some read-only actions proceed ev
 - **ACP Registry agents**: T3 Code answers their approval requests according to the selected mode; see [ACP Registry permissions](./providers-acp.md#permissions-and-terminals).
 
 See the [provider guides](./install.md#providers) for provider-specific setup and limits.
+
+## Named Codex profiles in the fork
+
+Set `T3_CODEX_PERMISSIONS_PROFILE=chat-iso` in the fork server's environment
+to select the named profile from `~/.codex/config.toml` for **Auto** and
+**Auto-accept edits**. On Windows, `prefer_mxc = true` under `[features]`
+prefers MXC when available.
+
+The `chat-iso` worktree deny covers sibling checkout directories. Linked
+worktrees still share the main repository's Git data, including committed
+content and per-worktree Git metadata. With the main repository accessible,
+that shared data stays in scope. Full isolation of sibling Git state requires
+separate Git storage per chat. A root-write profile also needs an explicit
+restriction for the host's Codex configuration if sandboxed commands must be
+unable to modify it.
