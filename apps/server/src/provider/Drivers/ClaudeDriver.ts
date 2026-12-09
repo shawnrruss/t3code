@@ -432,6 +432,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         ),
       checkProvider,
       checkUsageLimits,
+      retainUsageAuthLabelOnFullCheck: false,
       invalidateUsageCache: Cache.invalidateAll(capabilitiesProbeCache),
       awaitEnrichmentOnRefresh: true,
       enrichSnapshot: ({ settings, snapshot, publishSnapshot }) =>

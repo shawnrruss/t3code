@@ -688,7 +688,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       Effect.provide(layerTest),
     );
 
-  it.live("updates the Claude plan label on a limits-only refresh", () =>
+  it.live("keeps the Claude plan label current across full and limits-only refreshes", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -701,6 +701,8 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           JSON.stringify({ oauthAccount: { emailAddress: email, organizationRateLimitTier } }),
         );
       yield* writeTier("default_claude_max_5x");
+      let usageReads = 0;
+      let failUsage = false;
       const query = vi.spyOn(ClaudeSdk, "query").mockImplementation(
         () =>
           ({
@@ -708,6 +710,16 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
               commands: [],
               account: { email, subscriptionType: "Claude Max", tokenSource: "claude.ai" },
             }),
+            usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => {
+              usageReads++;
+              if (failUsage) throw new Error("usage unavailable");
+              return {
+                rate_limits_available: true,
+                rate_limits: {
+                  five_hour: { utilization: 12, resets_at: "2099-01-01T00:00:00Z" },
+                },
+              };
+            },
           }) as unknown as ReturnType<typeof ClaudeSdk.query>,
       );
       yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));
@@ -728,6 +740,22 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       yield* writeTier("default_claude_max_20x");
       yield* instance!.snapshot.refreshUsage!();
       expect((yield* instance!.snapshot.getSnapshot).auth.label).toBe("Claude Ultra Subscription");
+
+      const readsAfterUsageRefresh = usageReads;
+      yield* writeTier("default_claude_max_5x");
+      expect((yield* instance!.snapshot.refresh).auth.label).toBe("Claude Max Subscription");
+      expect(usageReads).toBe(readsAfterUsageRefresh);
+
+      yield* instance!.snapshot.refreshUsage!();
+      const previousUsage = (yield* instance!.snapshot.getSnapshot).usageLimits;
+      expect(previousUsage?.windows[0]?.usedPercent).toBe(12);
+      yield* writeTier("default_claude_max_20x");
+      failUsage = true;
+      yield* instance!.invalidateCaches ?? Effect.void;
+      const withUnavailableUsage = yield* instance!.snapshot.refresh;
+      expect(withUnavailableUsage.usageLimits).toEqual(previousUsage);
+      expect(withUnavailableUsage.auth.label).toBe("Claude Ultra Subscription");
+      failUsage = false;
 
       for (const [usageAccess, plan] of [
         ["denied", "Max"],

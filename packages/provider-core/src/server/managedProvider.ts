@@ -104,6 +104,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   readonly initialSnapshot: (settings: Settings) => Effect.Effect<ServerProvider>;
   readonly checkProvider: Effect.Effect<ServerProvider, ServerSettingsError>;
   readonly checkUsageLimits?: Effect.Effect<UsageLimitsProbeResult>;
+  /** Set false when full checks resolve the auth label independently of usage data. */
+  readonly retainUsageAuthLabelOnFullCheck?: boolean;
   /** While usage reads probeFailed, the interval reruns only `checkUsageLimits`, not the full check. */
   readonly recoverUsageOnInterval?: boolean;
   readonly invalidateUsageCache?: Effect.Effect<void>;
@@ -367,7 +369,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               ? undefined
               : state.snapshot.auth.workspaceId;
           const usageAuthLabel =
-            !switchedAccount && usageLimits?.checkedAt === state.snapshot.usageLimits?.checkedAt
+            input.retainUsageAuthLabelOnFullCheck !== false &&
+            !switchedAccount &&
+            usageLimits?.checkedAt === state.snapshot.usageLimits?.checkedAt
               ? state.usageAuthLabel
               : undefined;
           const labeledProbe =
