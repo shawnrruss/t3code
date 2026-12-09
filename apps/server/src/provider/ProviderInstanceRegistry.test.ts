@@ -703,12 +703,13 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       yield* writeTier("default_claude_max_5x");
       let usageReads = 0;
       let failUsage = false;
+      let subscriptionType = "Claude Max";
       const query = vi.spyOn(ClaudeSdk, "query").mockImplementation(
         () =>
           ({
             initializationResult: async () => ({
               commands: [],
-              account: { email, subscriptionType: "Claude Max", tokenSource: "claude.ai" },
+              account: { email, subscriptionType, tokenSource: "claude.ai" },
             }),
             usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => {
               usageReads++;
@@ -752,7 +753,9 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       yield* writeTier("default_claude_max_20x");
       failUsage = true;
       yield* instance!.invalidateCaches ?? Effect.void;
+      const readsBeforeFailedUsage = usageReads;
       const withUnavailableUsage = yield* instance!.snapshot.refresh;
+      expect(usageReads).toBeGreaterThan(readsBeforeFailedUsage);
       expect(withUnavailableUsage.usageLimits).toEqual(previousUsage);
       expect(withUnavailableUsage.auth.label).toBe("Claude Ultra Subscription");
       failUsage = false;
@@ -771,6 +774,15 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         yield* updated;
         expect(yield* registry.getInstance(instanceId)).toBe(instance);
       }
+
+      subscriptionType = "Claude Pro";
+      yield* instance!.invalidateCaches ?? Effect.void;
+      expect((yield* instance!.snapshot.refresh).auth.label).toBe("Claude Pro Subscription");
+
+      subscriptionType = "Claude Max";
+      yield* instance!.snapshot.refreshUsage!();
+      expect((yield* instance!.snapshot.getSnapshot).auth.label).toBe("Claude Ultra Subscription");
+      expect((yield* instance!.snapshot.refresh).auth.label).toBe("Claude Ultra Subscription");
     }).pipe(Effect.provide(layerTest)),
   );
 

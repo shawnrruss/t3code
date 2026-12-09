@@ -365,15 +365,16 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         !capabilities.apiKeySource &&
         !processEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim();
       const workspaceId = usesSavedOAuth ? yield* readOrganizationId : undefined;
-      const label = capabilities.subscriptionType
+      const authMetadata = capabilities.subscriptionType
         ? (yield* resolveClaudeProviderAuth(
             effectiveConfig,
             processEnv,
             stateDir,
             capabilities,
             usageAccess,
-          )).metadata?.label
+          )).metadata
         : undefined;
+      const label = authMetadata?.label;
       const auth =
         capabilities.email || workspaceId || label
           ? {
@@ -389,7 +390,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         (workspaceId !== undefined &&
           current?.auth.workspaceId !== undefined &&
           workspaceId !== current.auth.workspaceId);
-      if (switchedAccount) {
+      const changedAuthType =
+        authMetadata !== undefined &&
+        current?.auth.type !== undefined &&
+        authMetadata.type !== current.auth.type;
+      if (switchedAccount || changedAuthType) {
         yield* Ref.set(lastGoodCapabilities, undefined);
         yield* Cache.invalidateAll(capabilitiesProbeCache);
       }
