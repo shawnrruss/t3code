@@ -57,6 +57,7 @@ import {
 } from "./Drivers/ClaudeSkills.ts";
 import type { ProviderWorkspaceSnapshot } from "@t3tools/provider-core/server/driver";
 import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
+import { claudeAccountConfigPath, readClaudeOauthAccount } from "./claudeResetCredits.ts";
 import {
   type ClaudeScopedLimitNames,
   claudeUsageResponseToLimits,
@@ -830,9 +831,8 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   }
 
   // First-party account fields cannot verify custom endpoint credentials.
-  const baseUrl =
-    (yield* readClaudeSettingsEnv(claudeSettings, cwd, resolvedEnvironment)).ANTHROPIC_BASE_URL ??
-    resolvedEnvironment.ANTHROPIC_BASE_URL;
+  const settingsEnv = yield* readClaudeSettingsEnv(claudeSettings, cwd, resolvedEnvironment);
+  const baseUrl = settingsEnv.ANTHROPIC_BASE_URL ?? resolvedEnvironment.ANTHROPIC_BASE_URL;
   const customApiEndpoint = customClaudeApiEndpointHost(baseUrl) !== undefined;
   const endpoint = customApiEndpoint ? URL.parse(baseUrl?.trim() ?? "")?.origin : undefined;
   if (!customApiEndpoint && claudeAuthStatus(capabilities) === "unauthenticated") {
@@ -861,7 +861,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   }
 
   // A proxy's ANTHROPIC_AUTH_TOKEN reads as an API key; the endpoint is what the token is for.
-  const authMetadata =
+  let authMetadata =
     apiProviderAuthMetadata(capabilities.apiProvider) ??
     (customApiEndpoint
       ? { type: "customEndpoint", label: "Custom API endpoint", ...(endpoint ? { endpoint } : {}) }
@@ -871,6 +871,26 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
       authMethod: capabilities.tokenSource,
       apiKeySource: capabilities.apiKeySource,
     });
+  if (
+    authMetadata?.label === "Claude Max Subscription" &&
+    (capabilities.apiProvider === undefined || capabilities.apiProvider === "firstParty") &&
+    capabilities.email &&
+    !resolvedEnvironment.CLAUDE_CODE_OAUTH_TOKEN &&
+    !settingsEnv.CLAUDE_CODE_OAUTH_TOKEN
+  ) {
+    const environment = yield* makeClaudeEnvironment(claudeSettings, resolvedEnvironment);
+    const accountPath = yield* claudeAccountConfigPath(
+      environment.CLAUDE_CONFIG_DIR?.trim() || undefined,
+    );
+    const account = yield* readClaudeOauthAccount(accountPath);
+    if (
+      account?.organizationRateLimitTier === "default_claude_max_20x" &&
+      typeof account.emailAddress === "string" &&
+      account.emailAddress.trim().toLowerCase() === capabilities.email.trim().toLowerCase()
+    ) {
+      authMetadata = { type: "Claude Ultra", label: "Claude Ultra Subscription" };
+    }
+  }
   const usageCheckedAt = capabilities.usageCheckedAt ?? checkedAt;
   const usageLimits = !capabilities.usage
     ? makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" })

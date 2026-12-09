@@ -3196,6 +3196,46 @@ it.layer(
   });
 
   describe("checkClaudeProviderStatus", () => {
+    it.effect.each([
+      { tier: "default_claude_max_20x", email: "user@example.com", plan: "Ultra" },
+      { tier: "default_claude_max_5x", email: "user@example.com", plan: "Max" },
+      { tier: "default_claude_max_20x", email: "other@example.com", plan: "Max" },
+      {
+        tier: "default_claude_max_20x",
+        email: "user@example.com",
+        plan: "Max",
+        oauthToken: "fixture-only",
+      },
+    ])(
+      "uses the matching local Claude Max account tier: $tier / $plan",
+      ({ tier, email, plan, oauthToken }) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const homePath = yield* fs.makeTempDirectoryScoped();
+          yield* fs.writeFileString(
+            path.join(homePath, ".claude.json"),
+            JSON.stringify({
+              oauthAccount: { emailAddress: email, organizationRateLimitTier: tier },
+            }),
+          );
+          const status = yield* checkClaudeProviderStatus(
+            { ...defaultClaudeSettings, homePath },
+            claudeCapabilities({
+              email: "user@example.com",
+              subscriptionType: "Claude Max",
+              tokenSource: "claude.ai",
+              apiProvider: "firstParty",
+            }),
+            { ANTHROPIC_BASE_URL: "", CLAUDE_CODE_OAUTH_TOKEN: oauthToken },
+          );
+          assert.strictEqual(status.auth.type, `Claude ${plan}`);
+          assert.strictEqual(status.auth.label, `Claude ${plan} Subscription`);
+        }).pipe(
+          Effect.provide(layerMockSpawner(() => ({ stdout: "1.0.0\n", stderr: "", code: 0 }))),
+        ),
+    );
+
     it.effect("adds models Claude Code reports that the catalog does not know", () =>
       Effect.gen(function* () {
         const status = yield* checkClaudeProviderStatus(
