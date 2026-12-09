@@ -831,8 +831,9 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   }
 
   // First-party account fields cannot verify custom endpoint credentials.
-  const settingsEnv = yield* readClaudeSettingsEnv(claudeSettings, cwd, resolvedEnvironment);
-  const baseUrl = settingsEnv.ANTHROPIC_BASE_URL ?? resolvedEnvironment.ANTHROPIC_BASE_URL;
+  const baseUrl =
+    (yield* readClaudeSettingsEnv(claudeSettings, cwd, resolvedEnvironment)).ANTHROPIC_BASE_URL ??
+    resolvedEnvironment.ANTHROPIC_BASE_URL;
   const customApiEndpoint = customClaudeApiEndpointHost(baseUrl) !== undefined;
   const endpoint = customApiEndpoint ? URL.parse(baseUrl?.trim() ?? "")?.origin : undefined;
   if (!customApiEndpoint && claudeAuthStatus(capabilities) === "unauthenticated") {
@@ -876,7 +877,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     (capabilities.apiProvider === undefined || capabilities.apiProvider === "firstParty") &&
     capabilities.email &&
     !resolvedEnvironment.CLAUDE_CODE_OAUTH_TOKEN &&
-    !settingsEnv.CLAUDE_CODE_OAUTH_TOKEN
+    !resolvedEnvironment.CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR
   ) {
     const environment = yield* makeClaudeEnvironment(claudeSettings, resolvedEnvironment);
     const accountPath = yield* claudeAccountConfigPath(
