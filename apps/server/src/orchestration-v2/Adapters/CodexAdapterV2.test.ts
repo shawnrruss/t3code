@@ -37,6 +37,7 @@ import * as CodexClient from "effect-codex-app-server/client";
 import * as CodexReplay from "effect-codex-app-server/replay";
 import * as CodexError from "effect-codex-app-server/errors";
 import type * as CodexSchema from "effect-codex-app-server/schema";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
@@ -192,6 +193,7 @@ describe("CodexAdapterV2 runtime policy", () => {
     Effect.gen(function* () {
       const build = (
         runtimeMode: "approval-required" | "auto-accept-edits" | "auto" | "full-access",
+        env: Record<string, string> = {},
       ) =>
         CodexAdapterV2.buildCodexTurnStartParams({
           nativeThreadId: `native-${runtimeMode}`,
@@ -205,7 +207,7 @@ describe("CodexAdapterV2 runtime policy", () => {
             instanceId: ProviderInstanceId.make("codex"),
             model: "gpt-5.4",
           },
-        });
+        }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))));
 
       const approvalRequired = yield* build("approval-required");
       const autoAcceptEdits = yield* build("auto-accept-edits");
@@ -232,6 +234,18 @@ describe("CodexAdapterV2 runtime policy", () => {
       });
       assert.equal(fullAccess.approvalsReviewer, "user");
       assert.equal(fullAccess.sandboxPolicy?.type, "dangerFullAccess");
+      assert.notProperty(auto, "permissions");
+      assert.notProperty(autoAcceptEdits, "permissions");
+
+      const profileEnv = { T3_CODEX_PERMISSIONS_PROFILE: "chat-iso" };
+      for (const mode of ["auto", "auto-accept-edits"] as const) {
+        const legacy = mode === "auto" ? auto : autoAcceptEdits;
+        const expected = { ...legacy, permissions: "chat-iso" };
+        delete expected.sandboxPolicy;
+        assert.deepEqual(yield* build(mode, profileEnv), expected);
+      }
+      assert.deepEqual(yield* build("approval-required", profileEnv), approvalRequired);
+      assert.deepEqual(yield* build("full-access", profileEnv), fullAccess);
     }),
   );
 
