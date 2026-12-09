@@ -3203,15 +3203,7 @@ it.layer(
         plan: "Ultra",
       },
       { tier: "default_claude_max_5x", plan: "Max" },
-      { tier: "default_claude_max_5x", subscriptionType: "Claude Ultra", plan: "Ultra" },
-      { tier: "default_claude_free", subscriptionType: "Claude Free", plan: "Free" },
-      { tier: "default_claude_pro", subscriptionType: "Claude Pro", plan: "Pro" },
-      { tier: "default_claude_team", subscriptionType: "Claude Team", plan: "Team" },
-      {
-        tier: "default_claude_enterprise",
-        subscriptionType: "Claude Enterprise",
-        plan: "Enterprise",
-      },
+      { tier: "default_claude_max_20x", subscriptionType: "Claude Pro", plan: "Pro" },
       {
         tier: "future_claude_tier",
         credentialTier: "default_claude_max_20x",

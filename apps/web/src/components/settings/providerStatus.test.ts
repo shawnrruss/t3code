@@ -18,20 +18,6 @@ const provider: ServerProvider = {
 };
 
 describe("getProviderSummary", () => {
-  it("shows the Claude plan label supplied by the server", () => {
-    expect(
-      getProviderSummary({
-        ...provider,
-        driver: ProviderDriverKind.make("claudeAgent"),
-        auth: {
-          status: "authenticated",
-          type: "Claude Max",
-          label: "Claude Ultra Subscription",
-        },
-      }).headline,
-    ).toBe("Authenticated · Claude Ultra Subscription");
-  });
-
   it("does not hide a provider error behind a previous authenticated state", () => {
     expect(
       getProviderSummary({

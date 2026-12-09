@@ -257,6 +257,37 @@ function apiProviderAuthMetadata(
   return apiProvider === "bedrock" ? { type: "bedrock", label: "Amazon Bedrock" } : undefined;
 }
 
+export const resolveClaudeProviderAuth = Effect.fn("ClaudeProvider.resolveClaudeProviderAuth")(
+  function* (
+    settings: ClaudeSettings,
+    environment: NodeJS.ProcessEnv,
+    cwd: string | undefined,
+    capabilities: ClaudeCapabilitiesProbe,
+    usageAccess: Effect.Effect<boolean>,
+  ) {
+    const baseUrl =
+      (yield* readClaudeSettingsEnv(settings, cwd, environment)).ANTHROPIC_BASE_URL ??
+      environment.ANTHROPIC_BASE_URL;
+    const customApiEndpoint = customClaudeApiEndpointHost(baseUrl) !== undefined;
+    const endpoint = customApiEndpoint ? URL.parse(baseUrl?.trim() ?? "")?.origin : undefined;
+    // A proxy's ANTHROPIC_AUTH_TOKEN reads as an API key; the endpoint is what the token is for.
+    const metadata =
+      apiProviderAuthMetadata(capabilities.apiProvider) ??
+      (customApiEndpoint
+        ? {
+            type: "customEndpoint",
+            label: "Custom API endpoint",
+            ...(endpoint ? { endpoint } : {}),
+          }
+        : undefined) ??
+      (yield* claudeAuthMetadata(
+        capabilities,
+        readSavedClaudeRateLimitTier(settings, environment, capabilities, usageAccess),
+      ));
+    return { customApiEndpoint, metadata };
+  },
+);
+
 /** Probe completion only proves Claude started. Only tokenSource: "none" disproves auth. */
 function claudeAuthStatus(
   capabilities: Pick<
@@ -880,12 +911,13 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     });
   }
 
-  // First-party account fields cannot verify custom endpoint credentials.
-  const baseUrl =
-    (yield* readClaudeSettingsEnv(claudeSettings, cwd, resolvedEnvironment)).ANTHROPIC_BASE_URL ??
-    resolvedEnvironment.ANTHROPIC_BASE_URL;
-  const customApiEndpoint = customClaudeApiEndpointHost(baseUrl) !== undefined;
-  const endpoint = customApiEndpoint ? URL.parse(baseUrl?.trim() ?? "")?.origin : undefined;
+  const { customApiEndpoint, metadata: authMetadata } = yield* resolveClaudeProviderAuth(
+    claudeSettings,
+    resolvedEnvironment,
+    cwd,
+    capabilities,
+    usageAccess,
+  );
   if (!customApiEndpoint && claudeAuthStatus(capabilities) === "unauthenticated") {
     const path = yield* Path.Path;
     const configDir = (yield* makeClaudeEnvironment(claudeSettings, resolvedEnvironment))
@@ -911,16 +943,6 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     });
   }
 
-  // A proxy's ANTHROPIC_AUTH_TOKEN reads as an API key; the endpoint is what the token is for.
-  const authMetadata =
-    apiProviderAuthMetadata(capabilities.apiProvider) ??
-    (customApiEndpoint
-      ? { type: "customEndpoint", label: "Custom API endpoint", ...(endpoint ? { endpoint } : {}) }
-      : undefined) ??
-    (yield* claudeAuthMetadata(
-      capabilities,
-      readSavedClaudeRateLimitTier(claudeSettings, resolvedEnvironment, capabilities, usageAccess),
-    ));
   const usageCheckedAt = capabilities.usageCheckedAt ?? checkedAt;
   const usageLimits = !capabilities.usage
     ? makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" })

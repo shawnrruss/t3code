@@ -37,6 +37,7 @@ import {
   makePendingClaudeProvider,
   probeClaudeCapabilities,
   probeClaudeWorkspaceSnapshot,
+  resolveClaudeProviderAuth,
   type ClaudeCapabilitiesProbe,
 } from "../ClaudeProvider.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
@@ -364,11 +365,21 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         !capabilities.apiKeySource &&
         !processEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim();
       const workspaceId = usesSavedOAuth ? yield* readOrganizationId : undefined;
+      const label = capabilities.subscriptionType
+        ? (yield* resolveClaudeProviderAuth(
+            effectiveConfig,
+            processEnv,
+            stateDir,
+            capabilities,
+            usageAccess,
+          )).metadata?.label
+        : undefined;
       const auth =
-        capabilities.email || workspaceId
+        capabilities.email || workspaceId || label
           ? {
               ...(capabilities.email ? { email: capabilities.email } : {}),
               ...(workspaceId ? { workspaceId } : {}),
+              ...(label ? { label } : {}),
             }
           : undefined;
       const switchedAccount =

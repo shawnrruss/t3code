@@ -34,6 +34,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
@@ -686,6 +687,64 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provide(layerTest),
     );
+
+  it.live("updates the Claude plan label on a limits-only refresh", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homePath = yield* fs.makeTempDirectoryScoped();
+      const accountPath = path.join(homePath, ".claude.json");
+      const email = "test@example.com";
+      const writeTier = (organizationRateLimitTier: string) =>
+        fs.writeFileString(
+          accountPath,
+          JSON.stringify({ oauthAccount: { emailAddress: email, organizationRateLimitTier } }),
+        );
+      yield* writeTier("default_claude_max_5x");
+      const query = vi.spyOn(ClaudeSdk, "query").mockImplementation(
+        () =>
+          ({
+            initializationResult: async () => ({
+              commands: [],
+              account: { email, subscriptionType: "Claude Max", tokenSource: "claude.ai" },
+            }),
+          }) as unknown as ReturnType<typeof ClaudeSdk.query>,
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));
+      const instanceId = ProviderInstanceId.make("claude_plan_refresh");
+      const entry: ProviderInstanceConfig = {
+        driver: ClaudeDriver.driverKind,
+        enabled: true,
+        usageAccess: "allowed",
+        config: makeClaudeConfig({ enabled: true, binaryPath: process.execPath, homePath }),
+      };
+      const { registry, mutator } = yield* makeProviderInstanceRegistry<ClaudeDriverEnv>({
+        drivers: [ClaudeDriver],
+        configMap: { [instanceId]: entry },
+      });
+      const instance = yield* registry.getInstance(instanceId);
+      expect((yield* instance!.snapshot.refresh).auth.label).toBe("Claude Max Subscription");
+
+      yield* writeTier("default_claude_max_20x");
+      yield* instance!.snapshot.refreshUsage!();
+      expect((yield* instance!.snapshot.getSnapshot).auth.label).toBe("Claude Ultra Subscription");
+
+      for (const [usageAccess, plan] of [
+        ["denied", "Max"],
+        ["allowed", "Ultra"],
+      ] as const) {
+        const label = `Claude ${plan} Subscription`;
+        const updated = yield* Stream.toPull(
+          instance!.snapshot.streamChanges.pipe(
+            Stream.filter((snapshot) => snapshot.auth.label === label),
+          ),
+        );
+        yield* mutator.reconcile({ [instanceId]: { ...entry, usageAccess } });
+        yield* updated;
+        expect(yield* registry.getInstance(instanceId)).toBe(instance);
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
 
   it.live.skipIf(windowsHost)(
     "reads Claude's sign-in for its organization and reset credits only once usage access is allowed",
