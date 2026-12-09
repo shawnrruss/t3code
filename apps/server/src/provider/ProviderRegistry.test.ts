@@ -3197,7 +3197,12 @@ it.layer(
 
   describe("checkClaudeProviderStatus", () => {
     it.effect.each([
-      { tier: "default_claude_max_20x", email: "user@example.com", plan: "Ultra" },
+      {
+        tier: "default_claude_max_20x",
+        credentialTier: "default_claude_max_5x",
+        email: "user@example.com",
+        plan: "Ultra",
+      },
       { tier: "default_claude_max_5x", email: "user@example.com", plan: "Max" },
       { tier: "default_claude_max_20x", email: "other@example.com", plan: "Max" },
       {
@@ -3206,9 +3211,20 @@ it.layer(
         plan: "Max",
         oauthToken: "fixture-only",
       },
+      {
+        credentialTier: "default_claude_max_20x",
+        email: "user@example.com",
+        plan: "Ultra",
+      },
+      {
+        tier: "default_claude_max_20x",
+        email: "user@example.com",
+        plan: "Max",
+        usageAccess: false,
+      },
     ])(
       "uses the matching local Claude Max account tier: $tier / $plan",
-      ({ tier, email, plan, oauthToken }) =>
+      ({ tier, credentialTier, email, plan, oauthToken, usageAccess = true }) =>
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
@@ -3219,6 +3235,10 @@ it.layer(
               oauthAccount: { emailAddress: email, organizationRateLimitTier: tier },
             }),
           );
+          yield* fs.writeFileString(
+            path.join(homePath, ".credentials.json"),
+            JSON.stringify({ claudeAiOauth: { rateLimitTier: credentialTier } }),
+          );
           const status = yield* checkClaudeProviderStatus(
             { ...defaultClaudeSettings, homePath },
             claudeCapabilities({
@@ -3228,11 +3248,17 @@ it.layer(
               apiProvider: "firstParty",
             }),
             { ANTHROPIC_BASE_URL: "", CLAUDE_CODE_OAUTH_TOKEN: oauthToken },
+            undefined,
+            BUNDLED_CLAUDE_MODEL_CATALOG,
+            undefined,
+            undefined,
+            Effect.succeed(usageAccess),
           );
-          assert.strictEqual(status.auth.type, `Claude ${plan}`);
+          assert.strictEqual(status.auth.type, "Claude Max");
           assert.strictEqual(status.auth.label, `Claude ${plan} Subscription`);
         }).pipe(
           Effect.provide(layerMockSpawner(() => ({ stdout: "1.0.0\n", stderr: "", code: 0 }))),
+          Effect.provideService(HostProcess.Platform, "linux"),
         ),
     );
 

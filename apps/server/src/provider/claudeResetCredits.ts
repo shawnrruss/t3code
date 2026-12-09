@@ -19,7 +19,12 @@ const REQUEST_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const COMPLETE_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 const Credentials = Schema.Struct({
-  claudeAiOauth: Schema.optional(Schema.Struct({ accessToken: Schema.optional(Schema.String) })),
+  claudeAiOauth: Schema.optional(
+    Schema.Struct({
+      accessToken: Schema.optional(Schema.String),
+      rateLimitTier: Schema.optional(Schema.Unknown),
+    }),
+  ),
 });
 const Config = Schema.Struct({
   oauthAccount: Schema.optional(
@@ -193,14 +198,24 @@ const readJson = Effect.fn("claudeResetCredits.readJson")(function* <S extends S
   );
 });
 
-const readAccessToken = Effect.fn("claudeResetCredits.readAccessToken")(function* (
+const readCredentials = Effect.fn("claudeResetCredits.readCredentials")(function* (
   configDir: string,
 ) {
   if ((yield* HostProcess.Platform) === "darwin") return undefined;
   const path = yield* Path.Path;
-  const credentials = yield* readJson(Credentials, path.join(configDir, ".credentials.json"));
-  return credentials.claudeAiOauth?.accessToken?.trim() || undefined;
+  return yield* readJson(Credentials, path.join(configDir, ".credentials.json"));
 });
+
+const readAccessToken = (configDir: string) =>
+  readCredentials(configDir).pipe(
+    Effect.map((credentials) => credentials?.claudeAiOauth?.accessToken?.trim() || undefined),
+  );
+
+export const readClaudeCredentialTier = (configDir: string) =>
+  readCredentials(configDir).pipe(
+    Effect.map((credentials) => credentials?.claudeAiOauth?.rateLimitTier),
+    Effect.orElseSucceed(() => undefined),
+  );
 
 const withClaudeHeaders = (token: string, version: string) =>
   HttpClientRequest.setHeaders({

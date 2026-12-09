@@ -49,6 +49,7 @@ import {
   claudeSignedOutMessage,
   hasClaudeManagedMcpConfig,
   makeClaudeEnvironment,
+  resolveClaudeHomePath,
 } from "./Drivers/ClaudeHome.ts";
 import {
   customClaudeApiEndpointHost,
@@ -57,7 +58,11 @@ import {
 } from "./Drivers/ClaudeSkills.ts";
 import type { ProviderWorkspaceSnapshot } from "@t3tools/provider-core/server/driver";
 import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
-import { claudeAccountConfigPath, readClaudeOauthAccount } from "./claudeResetCredits.ts";
+import {
+  claudeAccountConfigPath,
+  readClaudeCredentialTier,
+  readClaudeOauthAccount,
+} from "./claudeResetCredits.ts";
 import {
   type ClaudeScopedLimitNames,
   claudeUsageResponseToLimits,
@@ -677,6 +682,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   /** Shared with the adapter so turn events reuse the scoped-bucket names this probe saw. */
   scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>,
   resolveResetCredits?: (version: string) => Effect.Effect<ServerProviderResetCredits | undefined>,
+  usageAccess: Effect.Effect<boolean> = Effect.succeed(false),
 ): Effect.fn.Return<
   ServerProviderDraft,
   never,
@@ -872,24 +878,33 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
       authMethod: capabilities.tokenSource,
       apiKeySource: capabilities.apiKeySource,
     });
+  const email = capabilities.email?.trim().toLowerCase();
   if (
     authMetadata?.label === "Claude Max Subscription" &&
     (capabilities.apiProvider === undefined || capabilities.apiProvider === "firstParty") &&
-    capabilities.email &&
+    email &&
     !resolvedEnvironment.CLAUDE_CODE_OAUTH_TOKEN &&
-    !resolvedEnvironment.CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR
+    !resolvedEnvironment.CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR &&
+    (yield* usageAccess)
   ) {
-    const environment = yield* makeClaudeEnvironment(claudeSettings, resolvedEnvironment);
+    const configDir = yield* resolveClaudeHomePath(claudeSettings, resolvedEnvironment);
     const accountPath = yield* claudeAccountConfigPath(
-      environment.CLAUDE_CONFIG_DIR?.trim() || undefined,
+      claudeSettings.homePath.trim() || resolvedEnvironment.CLAUDE_CONFIG_DIR?.trim()
+        ? configDir
+        : undefined,
     );
     const account = yield* readClaudeOauthAccount(accountPath);
     if (
-      account?.organizationRateLimitTier === "default_claude_max_20x" &&
-      typeof account.emailAddress === "string" &&
-      account.emailAddress.trim().toLowerCase() === capabilities.email.trim().toLowerCase()
+      typeof account?.emailAddress === "string" &&
+      account.emailAddress.trim().toLowerCase() === email
     ) {
-      authMetadata = { type: "Claude Ultra", label: "Claude Ultra Subscription" };
+      const tier =
+        typeof account.organizationRateLimitTier === "string"
+          ? account.organizationRateLimitTier.trim() || undefined
+          : undefined;
+      if ((tier ?? (yield* readClaudeCredentialTier(configDir))) === "default_claude_max_20x") {
+        authMetadata = { ...authMetadata, label: "Claude Ultra Subscription" };
+      }
     }
   }
   const usageCheckedAt = capabilities.usageCheckedAt ?? checkedAt;
