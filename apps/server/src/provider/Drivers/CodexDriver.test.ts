@@ -35,6 +35,7 @@ import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderL
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ModelManifest from "../ModelManifest.ts";
+import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import {
   createProviderVersionAdvisory,
   resolveLatestProviderVersion,
@@ -197,6 +198,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
           version: "0.156.1",
         };
         const installation = yield* CodexInstallation.CodexInstallation;
+        const modelCatalog = yield* ModelCatalog.ModelCatalog;
         const serverConfig = yield* ServerConfig.ServerConfig;
         const sharedHome = NodePath.join(serverConfig.stateDir, "shared-codex-home");
         const launches: Array<
@@ -249,6 +251,34 @@ it.layer(layerTest)("CodexDriver", (it) => {
             }),
           ),
           Effect.provideService(
+            ModelCatalog.ModelCatalog,
+            ModelCatalog.ModelCatalog.of({
+              ...modelCatalog,
+              current: () =>
+                Effect.succeed({
+                  defaultChatModel: undefined,
+                  models: [
+                    {
+                      slug: "gpt-next",
+                      name: "GPT Next",
+                      status: "current",
+                      capabilities: null,
+                      adapter: { codex: { minVersion: "0.157.0" } },
+                      profileAdapter: undefined,
+                    },
+                    {
+                      slug: "gpt-steady",
+                      name: "GPT Steady",
+                      status: "legacy",
+                      capabilities: null,
+                      adapter: undefined,
+                      profileAdapter: undefined,
+                    },
+                  ],
+                }),
+            }),
+          ),
+          Effect.provideService(
             ChildProcessSpawner.ChildProcessSpawner,
             ChildProcessSpawner.make(() =>
               Effect.gen(function* () {
@@ -293,6 +323,15 @@ it.layer(layerTest)("CodexDriver", (it) => {
         }
         expect(catalogTokens).toEqual(["Bearer dummy-owned-access"]);
         expect(restored.auth.email).toBe("account@example.test");
+        expect(
+          restored.models.map(({ slug, name, isLegacy }) => ({ slug, name, isLegacy })),
+        ).toEqual([
+          { slug: "gpt-steady", name: "Account Steady", isLegacy: undefined },
+          { slug: "gpt-account-only", name: "Account only", isLegacy: undefined },
+        ]);
+        expect(restored.updateRequiredModels).toEqual([
+          { slug: "gpt-next", name: "GPT Next", minVersion: "0.157.0" },
+        ]);
         expect(restored.runtimePaths?.homePath).toBe(sharedHome);
         expect(restored.runtimePaths?.shadowHomePath).toContain(
           NodePath.join("providers", "codex", instanceId, "shadow"),
@@ -353,7 +392,20 @@ it.layer(layerTest)("CodexDriver", (it) => {
               ]).toContain(request.url);
               if (request.url.endsWith("/models")) {
                 catalogTokens.push(request.headers.authorization);
-                return HttpClientResponse.fromWeb(request, Response.json({ models: [] }));
+                return HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({
+                    models: [
+                      { slug: "gpt-next", display_name: "GPT Next", visibility: "list" },
+                      { slug: "gpt-steady", display_name: "Account Steady", visibility: "list" },
+                      {
+                        slug: "gpt-account-only",
+                        display_name: "Account only",
+                        visibility: "list",
+                      },
+                    ],
+                  }),
+                );
               }
               return HttpClientResponse.fromWeb(
                 request,
@@ -781,14 +833,14 @@ it.layer(layerTest)("CodexDriver", (it) => {
     { skip: windowsHost },
   );
 
-  it.effect("probes again when auth.json in the Codex home changes", () =>
+  it.effect("ends idle retention and probes again when auth.json in the Codex home changes", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const codexHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-auth-watch-" });
       const watchedPath = yield* Deferred.make<string>();
       const homeEvents = yield* Queue.unbounded<FileSystem.WatchEvent>();
       const probes = yield* Queue.unbounded<void>();
-      yield* CodexDriver.create({
+      const instance = yield* CodexDriver.create({
         instanceId: ProviderInstanceId.make("codex-auth-watch"),
         displayName: "Codex auth watch",
         enabled: true,
@@ -823,11 +875,14 @@ it.layer(layerTest)("CodexDriver", (it) => {
       );
       expect(yield* Deferred.await(watchedPath)).toBe(codexHome);
       yield* Queue.take(probes);
+      const policy = instance.orchestrationAdapter.viewedIdlePolicy!();
+      const invalidated = yield* Effect.forkScoped(policy.invalidated);
 
       yield* fromTimer(Queue.offer(homeEvents, { _tag: "Update", path: "auth.json" }));
       yield* TestClock.adjust("251 millis");
 
       yield* Queue.take(probes);
+      expect(invalidated.pollUnsafe()).toEqual(Exit.void);
     }),
   );
 
